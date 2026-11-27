@@ -1,0 +1,32 @@
+{
+  "players": {
+    "gowrisankaran": {
+      "name": "gowrisankaran",
+      "total_score": 180,
+      "best_score": 180,
+      "games_played": 4,
+      "games_won": 2,
+      "current_streak": 2,
+      "best_streak": 2,
+      "fastest_win": 13.87,
+      "perfect_wins": 1,
+      "total_hints_used": 8,
+      "total_correct_guesses": 9,
+      "total_wrong_guesses": 14,
+      "achievements": [
+        "first_victory",
+        "hint_master",
+        "perfect_player"
+      ],
+      "daily_completed_dates": [],
+      "category_wins": {
+        "Animals": 1,
+        "Technology": 1
+      },
+      "mode_wins": {
+        "Easy": 2
+      },
+      "last_played": "2026-11-27T09:01:31"
+    }
+  }
+}

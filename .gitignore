@@ -221,3 +221,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Ultimate Hangman local runtime state
+data/saved_game.json
+*.tmp
