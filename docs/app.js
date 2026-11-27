@@ -16,6 +16,36 @@
     Movies: "🎬",
   };
 
+  const memoryStorage = new Map();
+
+  function safeGet(key, fallback = null) {
+    try {
+      const val = window.localStorage.getItem(key);
+      return val !== null ? val : memoryStorage.has(key) ? memoryStorage.get(key) : fallback;
+    } catch {
+      return memoryStorage.has(key) ? memoryStorage.get(key) : fallback;
+    }
+  }
+
+  function safeSet(key, value) {
+    const str = String(value);
+    memoryStorage.set(key, str);
+    try {
+      window.localStorage.setItem(key, str);
+    } catch {
+      // Fall back to in-memory storage when localStorage is blocked or full.
+    }
+  }
+
+  function safeRemove(key) {
+    memoryStorage.delete(key);
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // Ignore storage removal errors under strict privacy settings.
+    }
+  }
+
   function escapeHtml(text) {
     return String(text)
       .replaceAll("&", "&amp;")
@@ -27,13 +57,13 @@
 
   function loadSettings() {
     try {
-      const parsed = JSON.parse(localStorage.getItem(STORAGE_SETTINGS) || "{}");
+      const parsed = JSON.parse(safeGet(STORAGE_SETTINGS, "{}") || "{}");
       return {
-        theme: parsed.theme === "light" ? "light" : "dark",
-        soundEnabled: parsed.soundEnabled !== false,
-        defaultMode: DATA.modeConfig[parsed.defaultMode] ? parsed.defaultMode : "Easy",
+        theme: parsed && parsed.theme === "light" ? "light" : "dark",
+        soundEnabled: !parsed || parsed.soundEnabled !== false,
+        defaultMode: parsed && DATA.modeConfig[parsed.defaultMode] ? parsed.defaultMode : "Easy",
         defaultCategory:
-          parsed.defaultCategory === "Random" || DATA.categories.includes(parsed.defaultCategory)
+          parsed && (parsed.defaultCategory === "Random" || DATA.categories.includes(parsed.defaultCategory))
             ? parsed.defaultCategory
             : "Random",
       };
@@ -43,20 +73,20 @@
   }
 
   function saveSettings(cfg) {
-    localStorage.setItem(STORAGE_SETTINGS, JSON.stringify(cfg));
+    safeSet(STORAGE_SETTINGS, JSON.stringify(cfg));
   }
 
   function loadPlayers() {
     try {
-      const parsed = JSON.parse(localStorage.getItem(STORAGE_PLAYERS) || "{}");
-      return parsed && typeof parsed === "object" ? parsed : {};
+      const parsed = JSON.parse(safeGet(STORAGE_PLAYERS, "{}") || "{}");
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
     } catch {
       return {};
     }
   }
 
   function savePlayers(map) {
-    localStorage.setItem(STORAGE_PLAYERS, JSON.stringify(map));
+    safeSet(STORAGE_PLAYERS, JSON.stringify(map));
   }
 
   function emptyProfile(name) {
@@ -78,12 +108,36 @@
     };
   }
 
+  function normalizeProfile(raw, fallbackName) {
+    const base = emptyProfile(fallbackName);
+    if (!raw || typeof raw !== "object") return base;
+    const cleanName = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : fallbackName;
+    return {
+      ...base,
+      ...raw,
+      name: cleanName,
+      total_score: Number.isFinite(Number(raw.total_score)) ? Number(raw.total_score) : 0,
+      best_score: Number.isFinite(Number(raw.best_score)) ? Number(raw.best_score) : 0,
+      games_played: Number.isFinite(Number(raw.games_played)) ? Number(raw.games_played) : 0,
+      games_won: Number.isFinite(Number(raw.games_won)) ? Number(raw.games_won) : 0,
+      current_streak: Number.isFinite(Number(raw.current_streak)) ? Number(raw.current_streak) : 0,
+      best_streak: Number.isFinite(Number(raw.best_streak)) ? Number(raw.best_streak) : 0,
+      fastest_win: raw.fastest_win !== null && Number.isFinite(Number(raw.fastest_win)) ? Number(raw.fastest_win) : null,
+      perfect_wins: Number.isFinite(Number(raw.perfect_wins)) ? Number(raw.perfect_wins) : 0,
+      total_hints_used: Number.isFinite(Number(raw.total_hints_used)) ? Number(raw.total_hints_used) : 0,
+      total_correct_guesses: Number.isFinite(Number(raw.total_correct_guesses)) ? Number(raw.total_correct_guesses) : 0,
+      total_wrong_guesses: Number.isFinite(Number(raw.total_wrong_guesses)) ? Number(raw.total_wrong_guesses) : 0,
+      achievements: Array.isArray(raw.achievements) ? [...raw.achievements] : [],
+      daily_completed_dates: Array.isArray(raw.daily_completed_dates) ? [...raw.daily_completed_dates] : [],
+    };
+  }
+
   function getOrCreatePlayer(rawName) {
-    const clean = rawName.trim().replace(/\s+/g, " ") || "Player";
+    const clean = String(rawName || "").trim().replace(/\s+/g, " ") || "Player";
     const players = loadPlayers();
     const matchKey = Object.keys(players).find((k) => k.toLowerCase() === clean.toLowerCase());
     if (matchKey) {
-      return { ...emptyProfile(players[matchKey].name), ...players[matchKey] };
+      return normalizeProfile(players[matchKey], matchKey);
     }
     const created = emptyProfile(clean);
     players[clean] = created;
@@ -131,38 +185,46 @@
   // Web Audio API Arcade Synthesizer
   let audioCtx = null;
   function playCue(type) {
-    if (!state.settings.soundEnabled) return;
-    const AudioCtor = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtor) return;
-    if (!audioCtx) audioCtx = new AudioCtor();
-    const seq = {
-      click: [[640, 0.03]],
-      correct: [[587, 0.06], [880, 0.09]],
-      wrong: [[240, 0.11], [170, 0.13]],
-      hint: [[523, 0.06], [659, 0.08]],
-      win: [[523, 0.08], [659, 0.08], [784, 0.1], [1046, 0.18]],
-      lose: [[392, 0.13], [349, 0.13], [294, 0.22]],
-    }[type];
-    if (!seq) return;
-    let at = audioCtx.currentTime;
-    for (const [freq, dur] of seq) {
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(freq, at);
-      gain.gain.setValueAtTime(0.08, at);
-      gain.gain.exponentialRampToValueAtTime(0.001, at + dur);
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start(at);
-      osc.stop(at + dur);
-      at += dur * 0.9;
+    try {
+      if (!state.settings.soundEnabled) return;
+      const AudioCtor = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtor) return;
+      if (!audioCtx) audioCtx = new AudioCtor();
+      if (audioCtx.state === "suspended" && typeof audioCtx.resume === "function") {
+        audioCtx.resume().catch(() => {});
+      }
+      const seq = {
+        click: [[640, 0.03]],
+        correct: [[587, 0.06], [880, 0.09]],
+        wrong: [[240, 0.11], [170, 0.13]],
+        hint: [[523, 0.06], [659, 0.08]],
+        win: [[523, 0.08], [659, 0.08], [784, 0.1], [1046, 0.18]],
+        lose: [[392, 0.13], [349, 0.13], [294, 0.22]],
+      }[type];
+      if (!seq) return;
+      let at = audioCtx.currentTime;
+      for (const [freq, dur] of seq) {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(freq, at);
+        gain.gain.setValueAtTime(0.08, at);
+        gain.gain.exponentialRampToValueAtTime(0.001, at + dur);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(at);
+        osc.stop(at + dur);
+        at += dur * 0.9;
+      }
+    } catch {
+      // Ignore audio hardware or browser autoplay errors so UI never stalls.
     }
   }
 
   const state = {
     settings: loadSettings(),
     playerName: null,
+    loginError: "",
     selectedCategory: "Random",
     selectedMode: "Easy",
     screen: "login",
@@ -474,7 +536,8 @@
     stopTimer();
 
     if (state.screen === "login") {
-      const names = Object.values(loadPlayers())
+      const names = Object.entries(loadPlayers())
+        .map(([k, p]) => normalizeProfile(p, k))
         .sort((a, b) => b.total_score - a.total_score)
         .slice(0, 4);
       root.innerHTML = `
@@ -482,30 +545,69 @@
           <img src="assets/logo.png" class="hero-logo" alt="Logo" />
           <h1 class="gradient-title" style="font-size:2rem;">ULTIMATE HANGMAN</h1>
           <p style="color:var(--muted);font-weight:700;font-size:0.86rem;">JOURNEY THROUGH WORDS • WEB EDITION</p>
-          <input id="player-input" class="text-input" placeholder="Enter your player name..." value="${escapeHtml(state.playerName || "")}" maxlength="24" />
-          <button id="login-btn" class="btn btn-primary" style="width:100%;">ENTER ARENA →</button>
-          ${names.length ? `<div style="font-size:0.85rem;color:var(--muted);font-weight:700;">Returning Players:</div><div class="row-group" style="justify-content:center;">${names.map((p) => `<button class="btn btn-secondary quick-player" data-name="${escapeHtml(p.name)}">${escapeHtml(p.name)}</button>`).join("")}</div>` : ""}
+          <form id="login-form" class="login-form" novalidate>
+            <label for="player-input" class="input-label">PLAYER NAME</label>
+            <input
+              id="player-input"
+              name="playerName"
+              type="text"
+              class="text-input${state.loginError ? " input-error" : ""}"
+              placeholder="Type your name (e.g. Gowri)..."
+              value="${escapeHtml(state.playerName || "")}"
+              autocomplete="nickname"
+              enterkeyhint="go"
+              spellcheck="false"
+              maxlength="24"
+            />
+            <div id="login-error" class="form-error" role="alert" aria-live="polite">${escapeHtml(state.loginError || "")}</div>
+            <button id="login-btn" type="submit" class="btn btn-primary" style="width:100%;">ENTER ARENA →</button>
+            <button id="guest-btn" type="button" class="btn btn-secondary" style="width:100%;">🎮 PLAY AS GUEST</button>
+          </form>
+          ${names.length ? `<div style="font-size:0.85rem;color:var(--muted);font-weight:700;margin-top:4px;">Returning Players:</div><div class="row-group" style="justify-content:center;">${names.map((p) => `<button type="button" class="btn btn-secondary quick-player" data-name="${escapeHtml(p.name)}">${escapeHtml(p.name)}</button>`).join("")}</div>` : ""}
         </div>`;
+
+      const form = document.getElementById("login-form");
       const input = document.getElementById("player-input");
-      const submit = () => {
-        const val = input.value.trim();
-        if (!val) return input.focus();
+      const errEl = document.getElementById("login-error");
+
+      const enterAs = (rawName) => {
+        const val = String(rawName || "").trim().replace(/\s+/g, " ");
+        if (!val) {
+          state.loginError = "Please enter your name above, or click Play as Guest.";
+          errEl.textContent = state.loginError;
+          input.classList.add("input-error");
+          input.focus();
+          return;
+        }
+        state.loginError = "";
         state.playerName = getOrCreatePlayer(val).name;
         state.screen = "home";
-        playCue("click");
         render();
+        playCue("click");
       };
-      document.getElementById("login-btn").onclick = submit;
-      input.onkeydown = (e) => e.key === "Enter" && submit();
+
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        enterAs(input.value);
+      };
+      input.oninput = () => {
+        if (state.loginError) {
+          state.loginError = "";
+          errEl.textContent = "";
+          input.classList.remove("input-error");
+        }
+      };
+      document.getElementById("guest-btn").onclick = () => enterAs("Guest");
       document.querySelectorAll(".quick-player").forEach((b) => {
-        b.onclick = () => {
-          state.playerName = getOrCreatePlayer(b.dataset.name).name;
-          state.screen = "home";
-          playCue("click");
-          render();
-        };
+        b.onclick = () => enterAs(b.dataset.name);
       });
-      input.focus();
+      try {
+        input.focus();
+        const len = input.value.length;
+        input.setSelectionRange(len, len);
+      } catch {
+        // Ignore selection errors on unsupported environments.
+      }
       return;
     }
 
@@ -514,12 +616,20 @@
 
     if (state.screen === "home") {
       const effCat = state.selectedMode === "Challenge" ? "Random (Challenge)" : state.selectedCategory;
-      const modeLabel = DATA.modeConfig[state.selectedMode].label;
+      const modeLabel = (DATA.modeConfig[state.selectedMode] || DATA.modeConfig.Easy).label;
       const dailyDone = stats.daily_completed_dates.includes(todayIso());
       let saved = null;
       try {
-        const rawSave = JSON.parse(localStorage.getItem(STORAGE_SAVE) || "null");
-        if (rawSave && rawSave.playerName.toLowerCase() === pname.toLowerCase()) saved = rawSave;
+        const rawSave = JSON.parse(safeGet(STORAGE_SAVE, "null") || "null");
+        if (
+          rawSave &&
+          typeof rawSave.playerName === "string" &&
+          typeof rawSave.word === "string" &&
+          rawSave.wordEntry &&
+          rawSave.playerName.toLowerCase() === pname.toLowerCase()
+        ) {
+          saved = rawSave;
+        }
       } catch {
         saved = null;
       }
@@ -606,7 +716,7 @@
       };
       if (saved) {
         document.getElementById("resume-btn").onclick = () => {
-          localStorage.removeItem(STORAGE_SAVE);
+          safeRemove(STORAGE_SAVE);
           saved.lastTickMs = performance.now();
           state.game = saved;
           state.screen = "game";
@@ -748,7 +858,7 @@
       const saveBtn = document.getElementById("g-save");
       if (saveBtn) {
         saveBtn.onclick = () => {
-          localStorage.setItem(STORAGE_SAVE, JSON.stringify(g));
+          safeSet(STORAGE_SAVE, JSON.stringify(g));
           state.game = null;
           state.screen = "home";
           render();
@@ -879,7 +989,7 @@
     }
 
     if (state.screen === "leaderboard") {
-      const players = Object.values(loadPlayers()).map(enrichStats);
+      const players = Object.entries(loadPlayers()).map(([k, p]) => enrichStats(normalizeProfile(p, k)));
       players.sort((a, b) => b[state.lbSort] - a[state.lbSort] || b.best_score - a.best_score);
       const shown = state.lbLimit ? players.slice(0, state.lbLimit) : players;
       root.innerHTML = `
@@ -1035,21 +1145,28 @@
             <h2 style="color:var(--accent2);">⚔️ 2-PLAYER MULTIPLAYER ARENA</h2>
             <button class="btn btn-secondary" id="back-home">← Back to Home</button>
           </div>
-          <div class="cards-2" style="margin-bottom:14px;">
-            <div><label style="font-size:0.88rem;color:var(--muted);">Player 1 Name</label><input id="mp-p1" class="text-input" value="${escapeHtml(pname)}" /></div>
-            <div><label style="font-size:0.88rem;color:var(--muted);">Player 2 Name</label><input id="mp-p2" class="text-input" value="Player 2" /></div>
-          </div>
-          <div class="sub-card" style="margin-bottom:14px;">
-            <label style="display:block;margin-bottom:6px;"><input type="radio" name="mp-style" value="secret" checked /> Secret Word Duel (2 rounds — set hidden words for each other)</label>
-            <label style="display:block;"><input type="radio" name="mp-style" value="random" /> Random Word Duel (4 rounds — alternating random words)</label>
-          </div>
-          <button class="btn btn-primary" id="mp-go" style="width:100%;">START 2-PLAYER MATCH →</button>
+          <form id="mp-setup-form" novalidate>
+            <div class="cards-2" style="margin-bottom:14px;">
+              <div><label for="mp-p1" style="font-size:0.88rem;color:var(--muted);">Player 1 Name</label><input id="mp-p1" type="text" class="text-input" value="${escapeHtml(pname)}" maxlength="24" /></div>
+              <div><label for="mp-p2" style="font-size:0.88rem;color:var(--muted);">Player 2 Name</label><input id="mp-p2" type="text" class="text-input" value="Player 2" maxlength="24" /></div>
+            </div>
+            <div class="sub-card" style="margin-bottom:10px;">
+              <label style="display:block;margin-bottom:6px;"><input type="radio" name="mp-style" value="secret" checked /> Secret Word Duel (2 rounds — set hidden words for each other)</label>
+              <label style="display:block;"><input type="radio" name="mp-style" value="random" /> Random Word Duel (4 rounds — alternating random words)</label>
+            </div>
+            <div id="mp-setup-err" class="form-error" style="margin-bottom:8px;"></div>
+            <button type="submit" class="btn btn-primary" id="mp-go" style="width:100%;">START 2-PLAYER MATCH →</button>
+          </form>
         </div>`;
       document.getElementById("back-home").onclick = () => { state.screen = "home"; render(); };
-      document.getElementById("mp-go").onclick = () => {
+      document.getElementById("mp-setup-form").onsubmit = (e) => {
+        e.preventDefault();
         const p1 = document.getElementById("mp-p1").value.trim() || "Player 1";
         const p2 = document.getElementById("mp-p2").value.trim() || "Player 2";
-        if (p1.toLowerCase() === p2.toLowerCase()) return alert("Please use two distinct names.");
+        if (p1.toLowerCase() === p2.toLowerCase()) {
+          document.getElementById("mp-setup-err").textContent = "Please use two distinct player names.";
+          return;
+        }
         const style = document.querySelector('input[name="mp-style"]:checked').value;
         state.multiplayer = {
           players: [p1, p2],
@@ -1077,19 +1194,27 @@
       root.innerHTML = `
         <div class="glass-card" style="width:min(640px,100%);margin:0 auto;text-align:center;">
           <div class="section-label">Round ${mp.turnIndex + 1} of ${mp.totalTurns}</div>
+          <form id="mp-turn-form" novalidate>
           ${mp.style === "secret"
             ? `<h2 style="color:var(--accent2);margin:10px 0 14px;">${escapeHtml(setter)}, set a secret word for ${escapeHtml(guesser)}!</h2>
-               <input id="sec-word" type="password" class="text-input" placeholder="Secret word (3-16 English letters)" style="margin-bottom:10px;" />
-               <input id="sec-clue" class="text-input" placeholder="Optional clue (for Hint 1)" style="margin-bottom:16px;" />
-               <button class="btn btn-cyan" id="mp-start-turn">HAND TO ${escapeHtml(guesser.toUpperCase())} & START →</button>`
+               <input id="sec-word" type="password" class="text-input" placeholder="Secret word (3-16 English letters)" style="margin-bottom:10px;" maxlength="16" />
+               <input id="sec-clue" type="text" class="text-input" placeholder="Optional clue (for Hint 1)" style="margin-bottom:8px;" maxlength="120" />
+               <div id="mp-turn-err" class="form-error" style="margin-bottom:8px;"></div>
+               <button type="submit" class="btn btn-cyan" id="mp-start-turn">HAND TO ${escapeHtml(guesser.toUpperCase())} & START →</button>`
             : `<h2 style="color:var(--accent);margin:14px 0;">Up Next: ${escapeHtml(guesser.toUpperCase())}</h2>
-               <button class="btn btn-cyan" id="mp-start-turn">START ${escapeHtml(guesser.toUpperCase())}'S TURN →</button>`}
+               <button type="submit" class="btn btn-cyan" id="mp-start-turn">START ${escapeHtml(guesser.toUpperCase())}'S TURN →</button>`}
+          </form>
         </div>`;
-      document.getElementById("mp-start-turn").onclick = () => {
+      document.getElementById("mp-turn-form").onsubmit = (e) => {
+        e.preventDefault();
         let entry = null;
         if (mp.style === "secret") {
           const raw = document.getElementById("sec-word").value.trim().toUpperCase();
-          if (!/^[A-Z]{3,16}$/.test(raw)) return alert("Secret word must be 3 to 16 English letters (A-Z).");
+          if (!/^[A-Z]{3,16}$/.test(raw)) {
+            document.getElementById("mp-turn-err").textContent = "Secret word must be 3 to 16 English letters (A-Z).";
+            document.getElementById("sec-word").focus();
+            return;
+          }
           const clue = document.getElementById("sec-clue").value.trim() || `Custom word chosen by ${setter}.`;
           entry = { word: raw, category: "Custom Duel", difficulty: "Medium", description: clue };
         }
@@ -1146,6 +1271,8 @@
   }
 
   window.addEventListener("keydown", (e) => {
+    const tag = e.target && e.target.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     if (state.screen !== "game" || !state.game || state.game.status !== "playing") return;
     if (/^[a-zA-Z]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
       guessLetter(e.key);

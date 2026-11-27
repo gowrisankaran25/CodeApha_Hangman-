@@ -56,6 +56,7 @@ body {
   position: fixed;
   inset: 0;
   z-index: -1;
+  pointer-events: none;
   background:
     radial-gradient(circle at 22% 24%, rgba(139, 92, 246, 0.42), transparent 46%),
     radial-gradient(circle at 78% 72%, rgba(37, 99, 235, 0.36), transparent 46%),
@@ -72,6 +73,8 @@ html[data-theme="light"] .bg-backdrop {
 
 .app-shell {
   width: min(1140px, 100%);
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -272,21 +275,87 @@ html[data-theme="light"] .bg-backdrop {
   gap: 12px;
 }
 
+.login-form {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+}
+
+.input-label {
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  text-transform: uppercase;
+  padding-left: 4px;
+}
+
 .text-input {
   width: 100%;
+  min-height: 46px;
   background: var(--card-alt);
   color: var(--text);
+  -webkit-text-fill-color: var(--text);
+  caret-color: var(--accent);
   border: 2px solid var(--border);
   border-radius: 12px;
   padding: 11px 14px;
+  font-family: inherit;
   font-size: 1rem;
+  line-height: 1.4;
   font-weight: 600;
   outline: none;
-  text-align: center;
+  text-align: left;
+  position: relative;
+  z-index: 2;
+  pointer-events: auto;
+  user-select: text;
+  -webkit-user-select: text;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.text-input::placeholder {
+  color: rgba(196, 181, 253, 0.56);
+  opacity: 1;
+}
+
+html[data-theme="light"] .text-input::placeholder {
+  color: rgba(71, 85, 105, 0.6);
 }
 
 .text-input:focus {
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.25);
+}
+
+.text-input.input-error {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px rgba(244, 63, 94, 0.25);
+}
+
+.text-input:-webkit-autofill,
+.text-input:-webkit-autofill:hover,
+.text-input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--text);
+  -webkit-box-shadow: 0 0 0 1000px #261b59 inset;
+  transition: background-color 9999s ease-out 0s;
+}
+
+html[data-theme="light"] .text-input:-webkit-autofill,
+html[data-theme="light"] .text-input:-webkit-autofill:hover,
+html[data-theme="light"] .text-input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #0f172a;
+  -webkit-box-shadow: 0 0 0 1000px #eef2ff inset;
+}
+
+.form-error {
+  min-height: 18px;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--danger);
+  text-align: center;
 }
 
 /* 3-Column Gameplay */
