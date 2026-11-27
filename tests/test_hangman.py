@@ -407,7 +407,10 @@ class TestAssetsAndGUISmoke(unittest.TestCase):
     def test_web_edition_sync(self) -> None:
         import json
 
-        docs_dir = Path(__file__).resolve().parent.parent / "docs"
+        root_dir = Path(__file__).resolve().parent.parent
+        self.assertTrue((root_dir / "index.html").exists(), "Missing root index.html for GitHub Pages")
+        self.assertTrue((root_dir / ".nojekyll").exists(), "Missing .nojekyll for GitHub Pages")
+        docs_dir = root_dir / "docs"
         for name in ("index.html", "styles.css", "app.js", "data.js"):
             self.assertTrue((docs_dir / name).exists(), f"Missing web file docs/{name}")
         for img in ("background.png", "logo.png", "win.png", "gameover.png"):
